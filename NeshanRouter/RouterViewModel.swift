@@ -5,6 +5,7 @@ enum RouterPhase: Equatable {
     case idle
     case listening
     case transcribing
+    case correcting(String)
     case searching(String)
     case choosing([SearchPlaceResult])
     case launching(String)
@@ -18,6 +19,7 @@ final class RouterViewModel: ObservableObject {
     @Published var phase: RouterPhase = .idle
     @Published var manualQuery: String = ""
     @Published var lastTranscript: String = ""
+    @Published var correctedQuery: String = ""
     @Published var activeOrigin: SavedPlace? = nil
     @Published var shouldFocusTextField: Bool = false
 
@@ -118,37 +120,95 @@ final class RouterViewModel: ObservableObject {
     }
 
     func processCommand(_ text: String) async {
+        correctedQuery = ""
         let parsed = PersianParser.parse(text, savedPlaces: settings.savedPlaces)
-        activeOrigin = parsed.originSavedPlace
+        var resolvedOrigin = parsed.originSavedPlace
+        activeOrigin = resolvedOrigin
 
         // Direct hit on a saved destination place
         if let savedDest = parsed.destinationSavedPlace {
             launchNeshan(
                 destination: savedDest.coordinate,
                 destinationName: savedDest.name,
-                origin: parsed.originSavedPlace
+                destinationSubtitle: "مکان ذخیره‌شده",
+                origin: resolvedOrigin
             )
             return
         }
 
-        let query = parsed.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
+        let localQuery = parsed.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !localQuery.isEmpty else {
             phase = .error("نام مقصد مشخص نشد. لطفاً دوباره بگویید یا بنویسید.")
             return
         }
 
-        phase = .searching(query)
-        do {
-            let results = try await PlaceSearchService.search(
-                query: query,
+        // Step 2: Optional LLM transcript correction via xAI (4s timeout, graceful fallback)
+        var primaryQuery = localQuery
+        var alternativeQueries: [String] = []
+
+        let llmKey = settings.effectiveXAIKeyForLLM
+        if !llmKey.isEmpty {
+            phase = .correcting(localQuery)
+            if let corrected = await TranscriptCorrectorService.correct(
+                transcript: parsed.normalizedText,
+                savedPlaces: settings.savedPlaces,
+                recentDestinations: settings.recentDestinations,
                 near: location.searchBiasCoordinate,
-                neshanApiKey: settings.neshanApiKey
+                apiKey: llmKey
+            ) {
+                if let dq = corrected.destination_query?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !dq.isEmpty {
+                    primaryQuery = PersianParser.normalize(dq)
+                    correctedQuery = primaryQuery
+                }
+                if let alts = corrected.alternative_queries {
+                    alternativeQueries = alts
+                        .map { PersianParser.normalize($0) }
+                        .filter { !$0.isEmpty }
+                }
+                // Check if LLM detected an origin saved place we missed due to STT noise
+                if resolvedOrigin == nil, let originHint = corrected.origin_hint, !originHint.isEmpty {
+                    let normHint = PersianParser.fuzzyNormalize(originHint)
+                    if let match = settings.savedPlaces.first(where: { place in
+                        place.allNames.contains { PersianParser.persianFuzzyScore(query: normHint, candidate: $0) >= 0.78 }
+                    }) {
+                        resolvedOrigin = match
+                        activeOrigin = match
+                    }
+                }
+                // Check if LLM repaired destination into an exact saved place
+                if let savedMatch = settings.savedPlaces.first(where: { place in
+                    place.allNames.contains { PersianParser.persianFuzzyScore(query: primaryQuery, candidate: $0) >= 0.88 }
+                }) {
+                    launchNeshan(
+                        destination: savedMatch.coordinate,
+                        destinationName: savedMatch.name,
+                        destinationSubtitle: "مکان ذخیره‌شده",
+                        origin: resolvedOrigin
+                    )
+                    return
+                }
+            }
+        }
+
+        // Step 3: Fuzzy multi-query search across saved places, recent destinations, Neshan, and OSM
+        phase = .searching(primaryQuery)
+        do {
+            let results = try await PlaceSearchService.searchFuzzy(
+                primaryQuery: primaryQuery,
+                alternativeQueries: alternativeQueries,
+                originalNormalizedQuery: localQuery,
+                near: location.searchBiasCoordinate,
+                neshanApiKey: settings.neshanApiKey,
+                savedPlaces: settings.savedPlaces,
+                recentDestinations: settings.recentDestinations
             )
-            if PlaceSearchService.isConfidentTopResult(results, query: query), let top = results.first {
+            if PlaceSearchService.isConfidentTopResult(results, query: primaryQuery), let top = results.first {
                 launchNeshan(
                     destination: top.coordinate,
                     destinationName: top.title,
-                    origin: parsed.originSavedPlace
+                    destinationSubtitle: top.subtitle,
+                    origin: resolvedOrigin
                 )
             } else {
                 phase = .choosing(results)
@@ -162,6 +222,7 @@ final class RouterViewModel: ObservableObject {
         launchNeshan(
             destination: result.coordinate,
             destinationName: result.title,
+            destinationSubtitle: result.subtitle,
             origin: activeOrigin
         )
     }
@@ -169,8 +230,14 @@ final class RouterViewModel: ObservableObject {
     private func launchNeshan(
         destination: CLLocationCoordinate2D,
         destinationName: String,
+        destinationSubtitle: String,
         origin: SavedPlace?
     ) {
+        settings.recordRecentDestination(
+            title: destinationName,
+            subtitle: destinationSubtitle,
+            coordinate: destination
+        )
         phase = .launching(destinationName)
         NeshanLauncher.openRoute(
             origin: origin?.coordinate,

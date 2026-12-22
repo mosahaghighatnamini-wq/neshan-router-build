@@ -127,7 +127,7 @@ struct ContentView: View {
         case .idle:
             VStack(spacing: 18) {
                 voiceButton(active: false)
-                Text("بگویید: «می‌خوام برم میدان آزادی»\nیا «از خونه برم بیمارستان مدرس»")
+                Text("بگویید: «می‌خوام برم میدان آزادی»\nیا «از خونه برم بانک سامان جهانشهر»")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -159,12 +159,27 @@ struct ContentView: View {
                     .font(.headline)
             }
 
+        case .correcting(let q):
+            VStack(spacing: 14) {
+                ProgressView()
+                    .scaleEffect(1.4)
+                Text("اصلاح هوشمند متن...")
+                    .font(.headline)
+                Text("«\(q)»")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+
         case .searching(let q):
             VStack(spacing: 14) {
                 ProgressView()
                     .scaleEffect(1.4)
                 Text("جستجوی «\(q)»...")
                     .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
             }
 
         case .launching(let dest):
@@ -184,8 +199,20 @@ struct ContentView: View {
 
         case .choosing(let results):
             VStack(alignment: .leading, spacing: 8) {
+                if !vm.correctedQuery.isEmpty && vm.correctedQuery != vm.lastTranscript {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .foregroundColor(.purple)
+                        Text("برداشت هوشمند: «\(vm.correctedQuery)»")
+                            .font(.caption)
+                            .foregroundColor(.purple)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal)
+                }
+
                 HStack {
-                    Text("چند نتیجه پیدا شد — انتخاب کنید:")
+                    Text("نزدیک‌ترین نتایج — انتخاب کنید:")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
                     Button("تلاش مجدد") {
@@ -201,9 +228,20 @@ struct ContentView: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title)
-                                    .font(.headline)
-                                    .foregroundColor(.primary)
+                                HStack(spacing: 6) {
+                                    Text(item.title)
+                                        .font(.headline)
+                                        .foregroundColor(.primary)
+                                    if item.source == "ذخیره‌شده" || item.source == "اخیر" {
+                                        Text(item.source)
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(item.source == "ذخیره‌شده" ? Color.green.opacity(0.15) : Color.purple.opacity(0.15))
+                                            .foregroundColor(item.source == "ذخیره‌شده" ? .green : .purple)
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 if !item.subtitle.isEmpty {
                                     Text(item.subtitle)
                                         .font(.caption)

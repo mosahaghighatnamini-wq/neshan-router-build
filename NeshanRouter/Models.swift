@@ -19,6 +19,20 @@ struct SavedPlace: Identifiable, Codable, Equatable {
     }
 }
 
+struct RecentDestination: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var title: String
+    var subtitle: String
+    var latitude: Double
+    var longitude: Double
+    var useCount: Int = 1
+    var lastUsedAt: Date = Date()
+
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
 struct SearchPlaceResult: Identifiable, Equatable {
     let id = UUID()
     let title: String
@@ -27,6 +41,7 @@ struct SearchPlaceResult: Identifiable, Equatable {
     let longitude: Double
     let distanceKm: Double?
     let source: String
+    var score: Double = 0.0
 
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
@@ -97,6 +112,7 @@ final class AppSettingsStore: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let placesKey = "saved_places_v1"
+    private let recentsKey = "recent_destinations_v1"
     private let vehicleKey = "default_vehicle_v1"
     private let sttProviderKey = "stt_provider_v1"
     private let sttEndpointKey = "stt_endpoint_v1"
@@ -108,6 +124,10 @@ final class AppSettingsStore: ObservableObject {
 
     @Published var savedPlaces: [SavedPlace] = [] {
         didSet { persistPlaces() }
+    }
+
+    @Published var recentDestinations: [RecentDestination] = [] {
+        didSet { persistRecents() }
     }
 
     @Published var defaultVehicle: VehicleType = .car {
@@ -157,6 +177,14 @@ final class AppSettingsStore: ObservableObject {
     var effectiveEndpointForCall: String { userSTTKey ? effectiveSTTEndpoint : STTProvider.xai.defaultEndpoint }
     var effectiveModelForCall: String { userSTTKey ? effectiveSTTModel : STTProvider.xai.defaultModel }
 
+    /// Key for xAI chat-completions transcript correction (Keychain xAI key if set, otherwise embedded xAI key).
+    var effectiveXAIKeyForLLM: String {
+        if userSTTKey && sttProvider == .xai {
+            return sttApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return EmbeddedSecrets.xaiKey
+    }
+
     var hasNeshanKey: Bool {
         !neshanApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -165,6 +193,10 @@ final class AppSettingsStore: ObservableObject {
         if let data = defaults.data(forKey: placesKey),
            let decoded = try? JSONDecoder().decode([SavedPlace].self, from: data) {
             savedPlaces = decoded
+        }
+        if let data = defaults.data(forKey: recentsKey),
+           let decoded = try? JSONDecoder().decode([RecentDestination].self, from: data) {
+            recentDestinations = decoded
         }
         if let raw = defaults.string(forKey: vehicleKey),
            let v = VehicleType(rawValue: raw) {
@@ -189,6 +221,12 @@ final class AppSettingsStore: ObservableObject {
         }
     }
 
+    private func persistRecents() {
+        if let data = try? JSONEncoder().encode(recentDestinations) {
+            defaults.set(data, forKey: recentsKey)
+        }
+    }
+
     func upsertPlace(_ place: SavedPlace) {
         if let idx = savedPlaces.firstIndex(where: { $0.id == place.id }) {
             savedPlaces[idx] = place
@@ -199,5 +237,37 @@ final class AppSettingsStore: ObservableObject {
 
     func deletePlace(id: UUID) {
         savedPlaces.removeAll { $0.id == id }
+    }
+
+    func recordRecentDestination(title: String, subtitle: String, coordinate: CLLocationCoordinate2D) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return }
+
+        let targetLoc = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        if let idx = recentDestinations.firstIndex(where: { existing in
+            let exLoc = CLLocation(latitude: existing.latitude, longitude: existing.longitude)
+            return targetLoc.distance(from: exLoc) < 150
+                || PersianParser.normalize(existing.title) == PersianParser.normalize(cleanTitle)
+        }) {
+            var updated = recentDestinations[idx]
+            updated.useCount += 1
+            updated.lastUsedAt = Date()
+            if !subtitle.isEmpty { updated.subtitle = subtitle }
+            recentDestinations.remove(at: idx)
+            recentDestinations.insert(updated, at: 0)
+        } else {
+            let item = RecentDestination(
+                title: cleanTitle,
+                subtitle: subtitle,
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude,
+                useCount: 1,
+                lastUsedAt: Date()
+            )
+            recentDestinations.insert(item, at: 0)
+            if recentDestinations.count > 30 {
+                recentDestinations = Array(recentDestinations.prefix(30))
+            }
+        }
     }
 }
