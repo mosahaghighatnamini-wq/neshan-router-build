@@ -67,6 +67,24 @@ enum PlaceSearchService {
         return Array(ordered.prefix(4))
     }
 
+    /// Backwards-compatible single-query entry point (used by SavedPlacesView) — delegates to fuzzy search.
+    static func search(
+        query: String,
+        near bias: CLLocationCoordinate2D,
+        neshanApiKey: String
+    ) async throws -> [SearchPlaceResult] {
+        let norm = PersianParser.normalize(query)
+        return try await searchFuzzy(
+            primaryQuery: norm,
+            alternativeQueries: [],
+            originalNormalizedQuery: norm,
+            near: bias,
+            neshanApiKey: neshanApiKey,
+            savedPlaces: [],
+            recentDestinations: []
+        )
+    }
+
     static func searchFuzzy(
         primaryQuery: String,
         alternativeQueries: [String],
