@@ -1,0 +1,69 @@
+name: Build Unsigned NeshanRouter IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode & Install XcodeGen
+        run: |
+          sw_vers
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Inject embedded xAI key (from secret, not committed)
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          python3 - <<'PYX'
+          import os, base64, secrets
+          k = os.environ.get("XAI_API_KEY", "").encode()
+          mask = secrets.token_bytes(32)
+          obf = base64.b64encode(bytes(b ^ mask[i % 32] for i, b in enumerate(k))).decode()
+          f = "NeshanRouter/EmbeddedSecrets.swift"
+          src = open(f).read()
+          src = src.replace("static let xaiMask: [UInt8] = []", "static let xaiMask: [UInt8] = [" + ",".join(str(b) for b in mask) + "]")
+          src = src.replace('static let xaiObf: String = ""', 'static let xaiObf: String = "' + obf + '"')
+          open(f, "w").write(src)
+          print("injected:", bool(k))
+          PYX
+
+      - name: Generate Xcode Project
+        run: |
+          xcodegen generate
+
+      - name: Archive Unsigned App
+        run: |
+          xcodebuild archive \
+            -project NeshanRouter.xcodeproj \
+            -scheme NeshanRouter \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/NeshanRouter.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/NeshanRouter.xcarchive/Products/Applications/NeshanRouter.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../NeshanRouter-unsigned.ipa Payload
+          ls -lh ../NeshanRouter-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeshanRouter-unsigned-ipa
+          path: build/NeshanRouter-unsigned.ipa
+          retention-days: 1

@@ -1,0 +1,43 @@
+name: NeshanRouter
+options:
+  bundleIdPrefix: com.custom.devtool
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.1"
+    CURRENT_PROJECT_VERSION: "2"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    DEVELOPMENT_TEAM: ""
+targets:
+  NeshanRouter:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: NeshanRouter
+    info:
+      path: NeshanRouter/Info.plist
+      properties:
+        CFBundleDisplayName: "مسیریاب نشان"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        LSApplicationQueriesSchemes:
+          - neshan
+        NSMicrophoneUsageDescription: "برای شنیدن نام مقصد و مسیریابی صوتی در نشان به دسترسی میکروفون نیاز است."
+        NSLocationWhenInUseUsageDescription: "برای جستجوی دقیق‌تر مکان‌های نزدیک شما و ذخیره موقعیت فعلی به دسترسی مکان نیاز است."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.custom.devtool.neshanrouter
+        PRODUCT_NAME: NeshanRouter
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: NeshanRouter/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
